@@ -16,6 +16,7 @@ def simular(imagen: np.ndarray, modo: str = "rle", calidad: int = 50) -> tuple[n
     """Simula paquetes a nivel de aplicacion: sin tiempos/radio/ACK fisicos reales."""
     validate_image(imagen)
     height, width = imagen.shape
+    # 1. Comprime con el modo pedido y mide el tiempo
     original = imagen.tobytes()
     t_start = time.perf_counter()
     if modo == "rle":
@@ -28,6 +29,7 @@ def simular(imagen: np.ndarray, modo: str = "rle", calidad: int = 50) -> tuple[n
         raise ValueError("Modo debe ser rle o dct")
     t_compress = time.perf_counter() - t_start
 
+    # 2. Arma las tramas tal como lo haría el transmisor
     data_frames = split_data(compressed)
     meta = StartFrame(
         session=1, group=1, mode=modo, quality=q,
@@ -38,6 +40,7 @@ def simular(imagen: np.ndarray, modo: str = "rle", calidad: int = 50) -> tuple[n
     )
     start_frame = meta.pack()
     end_frame = pack_end(meta.session, meta.crc_compressed)
+    # 3. Las "recibe" como lo haría el receptor, sin radio de por medio
     rx_meta = StartFrame.unpack(start_frame)
     rx = Reassembler(rx_meta)
     for frame in data_frames:
@@ -51,6 +54,7 @@ def simular(imagen: np.ndarray, modo: str = "rle", calidad: int = 50) -> tuple[n
     if reply_status != OK:
         raise ValueError("El receptor no confirmó la transferencia")
 
+    # 4. Descomprime; en modo sin pérdidas exige que la imagen sea idéntica
     t_dec_start = time.perf_counter()
     if modo == "rle":
         restored = descomprimir_sin_perdidas(received_compressed, width, height)
@@ -59,6 +63,7 @@ def simular(imagen: np.ndarray, modo: str = "rle", calidad: int = 50) -> tuple[n
     else:
         restored = descomprimir_con_perdidas(received_compressed, width, height, calidad)
     t_decompress = time.perf_counter() - t_dec_start
+    # 5. Calcula las métricas de la transferencia simulada
     application_bytes = sum(map(len, [start_frame, *data_frames, end_frame, reply]))
     info = {
         "modo": modo,

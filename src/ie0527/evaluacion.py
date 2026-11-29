@@ -25,6 +25,8 @@ BITS_POR_TRAMA_AIRE = 329   # trama DATOS completa a 2 Mbps (seccion 7.6)
 
 
 def cargar_referencias(carpeta: Path | None) -> dict[int, tuple[str, np.ndarray]]:
+    # Lee las imágenes originales de la carpeta y las guarda con su CRC32 como llave,
+    # para encontrar después cuál corresponde a la imagen recibida
     refs = {}
     if carpeta is None:
         return refs
@@ -32,13 +34,14 @@ def cargar_referencias(carpeta: Path | None) -> dict[int, tuple[str, np.ndarray]
         if ruta.suffix.lower() in {".bmp", ".pgm"}:
             try:
                 img = load_image(ruta)
-            except ValueError:
+            except ValueError:  # archivo que no es una imagen válida: se salta
                 continue
             refs[crc32(img.tobytes())] = (ruta.name, img)
     return refs
 
 
 def decodificar(res: ResultadoRX) -> tuple[np.ndarray, float]:
+    # Descomprime con el códec que indicó INICIO y mide el tiempo de descompresión
     m = res.meta
     t0 = time.perf_counter()
     if m.mode == "rle":
@@ -50,9 +53,11 @@ def decodificar(res: ResultadoRX) -> tuple[np.ndarray, float]:
 
 def metricas(res: ResultadoRX, imagen: np.ndarray, t_descompresion: float,
              referencias: dict[int, tuple[str, np.ndarray]]) -> dict:
+    # Arma el diccionario con todas las métricas de la sección 12.1 para una imagen recibida
     m = res.meta
-    t_previo = m.pre_start_ms / 1000
+    t_previo = m.pre_start_ms / 1000  # tiempo del TX desde el botón hasta INICIO (viaja en INICIO)
     reintentos = res.reintentos_tx
+    # PER estimada a partir de los reintentos que informó el TX en FIN (sección 7.5)
     per = reintentos / (m.total_frames + reintentos) if (m.total_frames + reintentos) else 0.0
     datos = {
         "sesion": m.session,
@@ -84,15 +89,18 @@ def metricas(res: ResultadoRX, imagen: np.ndarray, t_descompresion: float,
         "psnr_db": None,
         "ber_residual": None,
     }
+    # Si hay copia de la imagen original, se calculan el PSNR y la BER residual
     ref = referencias.get(m.crc_original)
     if ref is not None:
         nombre, original = ref
         datos["referencia"] = nombre
         valor = psnr(original, imagen)
         datos["psnr_db"] = "inf" if math.isinf(valor) else round(valor, 2)
-        if m.mode == "rle":
+        if m.mode == "rle":  # sin pérdidas: se comparan las imágenes bit a bit
             errores, bits = bit_errors(original.tobytes(), imagen.tobytes()), original.size * 8
         else:
+            # Con pérdidas: se recomprime la original con el mismo Q (el códec es determinista)
+            # y se compara con los datos comprimidos que llegaron
             esperado = comprimir_con_perdidas(original, m.quality)
             if len(esperado) == len(res.datos):
                 errores, bits = bit_errors(esperado, res.datos), len(esperado) * 8
@@ -103,6 +111,7 @@ def metricas(res: ResultadoRX, imagen: np.ndarray, t_descompresion: float,
 
 
 def guardar_csv(ruta: Path, fila: dict) -> None:
+    # Agrega una fila al archivo de métricas; si el archivo es nuevo, escribe primero los encabezados
     ruta.parent.mkdir(parents=True, exist_ok=True)
     nuevo = not ruta.exists()
     with ruta.open("a", newline="", encoding="utf-8") as f:

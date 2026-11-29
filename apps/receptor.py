@@ -18,10 +18,12 @@ from ie0527.hardware.gpio import crear_panel
 from ie0527.image_io import save_image
 from ie0527.link import ConfigEnlace, Receptor, TransferenciaAbortada
 
+# Posición de cada LED en el panel: 0 = espera, 1 = recibiendo, 2 = fin, 3 = error
 LED_ESPERA, LED_RX, LED_FIN, LED_ERROR = range(4)
 
 
 def main() -> int:
+    # Opciones de la línea de comandos (ver ejemplos de uso al inicio del archivo)
     p = argparse.ArgumentParser(description="IE0527: receptor de imagenes por nRF24L01")
     p.add_argument("--grupo", type=int, default=1)
     p.add_argument("--potencia", choices=["min", "low", "high", "max"], default="low")
@@ -34,14 +36,17 @@ def main() -> int:
     p.add_argument("--una", action="store_true", help="terminar despues de una imagen")
     args = p.parse_args()
 
+    # Abre el radio con la dirección del receptor; transmite (RESPUESTA) a la del transmisor
     from ie0527.hardware.radio import Nrf24Radio, direcciones
     dir_tx, dir_rx = direcciones(args.grupo)
     radio = Nrf24Radio(dir_rx, dir_tx, potencia=args.potencia, tasa=args.tasa)
     print("Radio listo. Version +:", radio.version_plus)
 
-    panel = crear_panel(args.gpio, con_boton=False)
+    panel = crear_panel(args.gpio, con_boton=False)  # el receptor solo usa los LEDs
+    # Copias de las imágenes originales, para calcular el PSNR y la BER
     referencias = cargar_referencias(args.referencias)
     print(f"Referencias cargadas: {len(referencias)}")
+    # Abre el monitor HDMI si se pidió; si falla, el receptor sigue funcionando sin él
     pantalla = None
     if args.mostrar:
         try:
@@ -51,6 +56,7 @@ def main() -> int:
             print(f"Aviso: no se pudo abrir la pantalla ({exc}); se sigue sin ella")
 
     def al_iniciar(meta):
+        # Se ejecuta al llegar una trama INICIO: indica en LEDs y pantalla que empezó la recepción
         panel.apagar_todo()               # borra el estado de la imagen anterior
         panel.led(LED_RX, True)
         print(f"INICIO sesion {meta.session}: {meta.mode} Q={meta.quality} "
@@ -59,19 +65,20 @@ def main() -> int:
             pantalla.mensaje("Recibiendo...")
 
     receptor = Receptor(radio, ConfigEnlace(), al_iniciar=al_iniciar)
-    while True:
+    while True:  # escucha permanente: una vuelta por cada imagen recibida
         panel.led(LED_ESPERA, True)       # FIN o ERROR siguen encendidos hasta el proximo INICIO
         print("Esperando transmision...")
         try:
-            res = receptor.recibir()
-            imagen, t_desc = decodificar(res)
-        except (TransferenciaAbortada, ValueError) as exc:
+            res = receptor.recibir()  # espera hasta tener todos los datos comprimidos
+            imagen, t_desc = decodificar(res)  # RLE o DCT según lo que indicó INICIO
+        except (TransferenciaAbortada, ValueError) as exc:  # se cortó la transferencia o los datos no sirven
             panel.led(LED_RX, False)
             panel.parpadear(LED_ERROR)
             print("ERROR:", exc, file=sys.stderr)
             if pantalla:
                 pantalla.mensaje(f"Error: {exc}")
-            continue
+            continue  # vuelve a escuchar la siguiente imagen
+        # La imagen llegó completa: se calculan las métricas, se guarda y se muestra
         panel.led(LED_RX, False)
         panel.led(LED_FIN, True)
         datos = metricas(res, imagen, t_desc, referencias)

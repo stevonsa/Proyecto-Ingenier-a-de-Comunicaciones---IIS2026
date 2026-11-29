@@ -10,11 +10,13 @@ from ie0527.sesion import preparar
 
 
 def _imagen():
+    # Imagen sintética de 160x120 con un patrón que se repite
     yy, xx = np.indices((120, 160))
     return ((xx * 7 + yy * 3) % 256).astype(np.uint8)
 
 
 def _transferir(canal, modo="rle", q=50, sesion=3):
+    # Envía una imagen por el canal simulado: el receptor corre en un hilo y el transmisor en el principal
     meta, datos, _ = preparar(_imagen(), modo, q, sesion, 1, 0.0)
     salida = {}
     rx = Receptor(canal.rx, ConfigEnlace())
@@ -27,6 +29,7 @@ def _transferir(canal, modo="rle", q=50, sesion=3):
 
 @pytest.mark.parametrize("modo", ["rle", "dct"])
 def test_canal_perfecto(modo):
+    # Sin pérdidas, los datos llegan iguales y sin ninguna retransmisión
     meta, datos, stats, res, _ = _transferir(CanalSimulado(), modo)
     assert res.datos == datos
     assert res.meta == meta
@@ -35,6 +38,7 @@ def test_canal_perfecto(modo):
 
 @pytest.mark.parametrize("semilla", range(5))
 def test_canal_con_perdidas_y_acks_perdidos(semilla):
+    # Con 20 % de tramas perdidas y 5 % de ACKs perdidos, la imagen igual llega completa
     canal = CanalSimulado(perdida=0.2, perdida_ack=0.05, semilla=semilla)
     meta, datos, stats, res, _ = _transferir(canal, "rle")
     assert res.datos == datos                      # llega completo y sin errores
@@ -43,6 +47,7 @@ def test_canal_con_perdidas_y_acks_perdidos(semilla):
 
 
 def test_perdida_alta_se_recupera():
+    # Caso extremo: con 50 % de pérdida y un solo intento por trama, se recupera con reenvíos
     canal = CanalSimulado(perdida=0.5, semilla=3)  # pierde la mitad de los intentos
     cfg = ConfigEnlace(intentos_trama=1, max_fallos_seguidos=1000)
     meta, datos, _ = preparar(_imagen(), "rle", 0, 9, 1, 0.0)
@@ -56,7 +61,7 @@ def test_perdida_alta_se_recupera():
     assert stats.tramas_reenviadas_por_faltantes > 14
 
 
-class _RadioQuePierdeConAck:
+class _RadioQuePierdeConAck:  # Radio de prueba que "confirma" tramas que en realidad nunca entrega
     """Confirma pero no entrega las primeras 40 tramas DATOS (caso extremo)."""
 
     def __init__(self, radio):
@@ -74,6 +79,7 @@ class _RadioQuePierdeConAck:
 
 
 def test_mas_de_14_faltantes_se_piden_por_lotes():
+    # 40 tramas faltantes se piden en tres RESPUESTAS (14 + 14 + 12) y luego llega el OK
     canal = CanalSimulado()
     meta, datos, _ = preparar(_imagen(), "rle", 0, 12, 1, 0.0)
     salida = {}
@@ -88,6 +94,7 @@ def test_mas_de_14_faltantes_se_piden_por_lotes():
 
 
 def test_sin_receptor_el_enlace_cae():
+    # Si nadie escucha, el transmisor debe rendirse con EnlaceCaido en vez de quedarse esperando
     canal = CanalSimulado()
     canal.activo[1] = False                        # nadie escucha
     meta, datos, _ = preparar(_imagen(), "rle", 0, 1, 1, 0.0)
@@ -96,6 +103,7 @@ def test_sin_receptor_el_enlace_cae():
 
 
 def test_fin_repetido_tras_exito_recibe_ok_otra_vez():
+    # Si el TX no vio el OK y repite FIN, el receptor debe volver a contestar OK
     canal = CanalSimulado()
     meta, datos, _, res, rx = _transferir(canal, "rle", sesion=11)
     canal.tx.vaciar()

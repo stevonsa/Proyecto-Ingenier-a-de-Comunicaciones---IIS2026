@@ -26,10 +26,12 @@ from ie0527.hardware.gpio import crear_panel
 from ie0527.link import ConfigEnlace, EnlaceCaido, enviar_imagen
 from ie0527.sesion import preparar
 
+# Posición de cada LED en el panel: 0 = modo, 1 = transmitiendo, 2 = fin, 3 = error
 LED_MODO, LED_TX, LED_FIN, LED_ERROR = range(4)
 
 
 def main() -> int:
+    # Opciones de la línea de comandos (ver ejemplos de uso al inicio del archivo)
     p = argparse.ArgumentParser(description="IE0527: transmisor de imagenes por nRF24L01")
     p.add_argument("imagen", type=Path,
                    help="BMP/PGM gris 8 bits (max 320x240) o carpeta con varias")
@@ -43,6 +45,7 @@ def main() -> int:
     p.add_argument("--bucle", action="store_true", help="transmitir en cada pulsacion")
     args = p.parse_args()
 
+    # Arma la lista de imágenes: todas las BMP/PGM de la carpeta, o el archivo indicado
     if args.imagen.is_dir():
         imagenes = sorted(f for f in args.imagen.iterdir() if f.suffix.lower() in {".bmp", ".pgm"})
         if not imagenes:
@@ -52,8 +55,10 @@ def main() -> int:
         imagenes = [args.imagen]
     print("Imagenes:", ", ".join(f.name for f in imagenes))
 
+    # Prepara el botón, el selector y los LEDs; el LED de modo copia el selector
     panel = crear_panel(args.gpio)
     panel.seguir_modo(LED_MODO)
+    # Abre el radio con la dirección del transmisor y apunta a la del receptor
     from ie0527.hardware.radio import Nrf24Radio, direcciones
     dir_tx, dir_rx = direcciones(args.grupo)
     radio = Nrf24Radio(dir_tx, dir_rx, potencia=args.potencia, tasa=args.tasa)
@@ -61,12 +66,13 @@ def main() -> int:
 
     codigo = 0
     sesion = random.randint(0, 255)      # luego se incrementa: dos seguidas nunca coinciden
-    indice, intento = 0, 1
-    while True:
+    indice, intento = 0, 1  # imagen que se va a enviar y número de intento
+    while True:  # una vuelta por cada pulsación del botón
         print(f"Siguiente: {imagenes[indice].name} (intento {intento}). Esperando boton...", flush=True)
         panel.esperar_boton()
-        t_boton = time.perf_counter()
+        t_boton = time.perf_counter()  # desde aquí corre el tiempo total de la transferencia
         panel.apagar_todo()
+        # El selector, si existe, manda sobre la opción --modo
         modo = args.modo
         if (sel := panel.modo_con_perdidas()) is not None:
             modo = "dct" if sel else "rle"
@@ -74,18 +80,20 @@ def main() -> int:
         panel.led(LED_TX, True)
         sesion = (sesion + 1) % 256
         try:
+            # Lee y comprime la imagen, arma INICIO y la transmite por el radio
             meta, datos, t_comp = preparar(imagenes[indice], modo, args.q, sesion, args.grupo, t_boton)
             stats = enviar_imagen(radio, meta, datos, ConfigEnlace())
-        except (EnlaceCaido, ValueError) as exc:
+        except (EnlaceCaido, ValueError) as exc:  # el envío falló: LED de error parpadeando
             panel.led(LED_TX, False)
             panel.parpadear(LED_ERROR)
             print("ERROR:", exc, file=sys.stderr)
             codigo = 1
             intento += 1                  # la proxima pulsacion repite esta imagen
-        else:
+        else:  # el receptor confirmó con OK
             panel.led(LED_TX, False)
             panel.led(LED_FIN, True)
             codigo = 0
+            # Métricas del lado del transmisor, se muestran en pantalla
             resumen = {
                 "imagen": imagenes[indice].name, "sesion": sesion, "modo": modo, "calidad_Q": meta.quality,
                 "bytes_comprimidos": len(datos), "tramas_datos": meta.total_frames,
@@ -100,8 +108,8 @@ def main() -> int:
                 "tasa_util_kbps": round(len(datos) * 8 / stats.segundos_transmision / 1000, 1),
             }
             print(json.dumps(resumen, indent=2, ensure_ascii=False), flush=True)
-            indice, intento = (indice + 1) % len(imagenes), 1
-        if not args.bucle:
+            indice, intento = (indice + 1) % len(imagenes), 1  # pasa a la siguiente imagen
+        if not args.bucle:  # sin --bucle se envía una sola vez y el programa termina
             if args.gpio:
                 time.sleep(5)             # deja ver el LED de fin o de error
             return codigo

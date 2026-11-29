@@ -6,18 +6,23 @@
 #   sudo bash scripts/instalar_servicio.sh tx      en la Raspberry transmisora
 #   sudo bash scripts/instalar_servicio.sh rx      en la Raspberry receptora
 # Para volver al modo de desarrollo (WiFi y SSH): sudo bash scripts/modo_desarrollo.sh
+# Detiene el script ante cualquier error o variable sin definir
 set -euo pipefail
+# Revisa que se indicó tx o rx
 ROL="${1:-}"
 if [[ "$ROL" != "tx" && "$ROL" != "rx" ]]; then
     echo "Uso: sudo $0 tx|rx"; exit 1
 fi
+# Usuario normal que ejecutó sudo; el servicio correrá con ese usuario, no como root
 USUARIO="${SUDO_USER:-}"
 if [[ -z "$USUARIO" || "$USUARIO" == "root" ]]; then
     echo "Ejecutar con sudo desde el usuario normal (comu o comu2)"; exit 1
 fi
+# Carpeta del proyecto; los scripts deben ser ejecutables para el servicio
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 chmod +x "$DIR"/scripts/*.sh
 
+# Ajustes que dependen de si la Raspberry es transmisora o receptora
 if [[ "$ROL" == "tx" ]]; then
     # Memoria USB de solo lectura en /mnt/usb, montada al usarla; si no esta, no
     # bloquea el arranque (nofail) y el script usa data/entrada.
@@ -34,6 +39,8 @@ else
     done
 fi
 
+# Crea el servicio de systemd: antes de arrancar apaga WiFi y Bluetooth (el "+" lo
+# ejecuta como root) y, si el programa se cae, lo reinicia a los 3 s
 cat > "/etc/systemd/system/ie0527-$ROL.service" <<UNIT
 [Unit]
 Description=IE0527 $ROL de imagenes por nRF24L01 (modo autonomo)
@@ -54,8 +61,10 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
+# Activa el servicio para que arranque en cada encendido
 systemctl enable "ie0527-$ROL.service"
 echo
+# Mensaje final con la advertencia de que se pierde el SSH
 echo "Listo. Al reiniciar (sudo reboot) arranca solo, con WiFi y Bluetooth apagados."
 echo "OJO: desde ese momento ya no hay SSH. Para volver: teclado y monitor, y"
 echo "     sudo bash $DIR/scripts/modo_desarrollo.sh"

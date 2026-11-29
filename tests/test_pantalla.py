@@ -5,6 +5,7 @@ from ie0527.pantalla import Pantalla
 
 
 def _fb_falso(tmp_path, ancho, alto, bpp, stride=None):
+    # Crea un "monitor" falso con archivos: la información del sistema y la memoria de video
     sysfs = tmp_path / "fb0"
     sysfs.mkdir()
     (sysfs / "virtual_size").write_text(f"{ancho},{alto}\n")
@@ -18,6 +19,8 @@ def _fb_falso(tmp_path, ancho, alto, bpp, stride=None):
 
 @pytest.mark.parametrize("bpp,relleno", [(32, 0), (16, 0), (16, 64)])
 def test_mostrar_escribe_el_framebuffer(tmp_path, bpp, relleno):
+    # Con 32 y 16 bits por píxel, y con relleno al final de cada fila, mostrar() debe
+    # escribir exactamente el tamaño de la memoria de video y dibujar algo
     ancho, alto = 800, 480
     dev, sysfs, stride = _fb_falso(tmp_path, ancho, alto, bpp, ancho * bpp // 8 + relleno)
     p = Pantalla(dev, sysfs)

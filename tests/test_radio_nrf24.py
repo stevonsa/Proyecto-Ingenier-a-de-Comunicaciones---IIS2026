@@ -5,7 +5,7 @@ import types
 import pytest
 
 
-class _RF24Falso:
+class _RF24Falso:  # Imita la clase RF24 de pyrf24 y anota cada llamada que recibe
     def __init__(self, ce, csn):
         self.llamadas, self.rx, self.escuchando = [("init", ce, csn)], [], False
 
@@ -26,6 +26,7 @@ class _RF24Falso:
 
 @pytest.fixture
 def radio(monkeypatch):
+    # Reemplaza el módulo pyrf24 por el falso y crea el radio como en el transmisor
     mod = types.ModuleType("pyrf24")
     mod.RF24 = _RF24Falso
     for nombre in ["RF24_2MBPS", "RF24_1MBPS", "RF24_250KBPS", "RF24_PA_MIN", "RF24_PA_LOW",
@@ -38,6 +39,7 @@ def radio(monkeypatch):
 
 
 def test_configuracion_del_anteproyecto(radio):
+    # Revisa que el radio quede con los parámetros del anteproyecto: pines, canal, tasa, reintentos y CRC
     hechas = {c[0]: c[1:] for c in radio._r.llamadas}
     assert hechas["init"] == (22, 0)
     assert hechas["setChannel"] == (80,)
@@ -48,6 +50,7 @@ def test_configuracion_del_anteproyecto(radio):
 
 
 def test_enviar_y_recibir(radio):
+    # Enviar cuenta los reintentos del chip; recibir pasa a modo escucha y enviar vuelve a modo TX
     assert radio.send(b"hola")
     assert radio.reintentos_hw == 2
     radio._r.rx.append(b"\xC0\x00\x01\x00")
@@ -59,5 +62,6 @@ def test_enviar_y_recibir(radio):
 
 
 def test_trama_demasiado_larga(radio):
+    # Una trama de más de 32 bytes debe dar error
     with pytest.raises(ValueError):
         radio.send(bytes(33))

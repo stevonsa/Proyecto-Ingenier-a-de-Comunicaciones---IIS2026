@@ -27,16 +27,20 @@ def main():
     p.add_argument("--semilla", type=int, default=1)
     args = p.parse_args()
 
+    # Crea dos radios falsos conectados por un canal que pierde tramas y ACKs
     canal = CanalSimulado(args.perdida, args.perdida_ack, args.semilla)
     resultado = {}
     receptor = Receptor(canal.rx, ConfigEnlace())
+    # El receptor corre en un hilo aparte, como si fuera la otra Raspberry
     hilo = threading.Thread(target=lambda: resultado.update(res=receptor.recibir(esperar_s=10)))
     hilo.start()
 
+    # El transmisor comprime y envía la imagen con la misma lógica que en la Raspberry
     meta, datos, t_comp = preparar(args.imagen, args.modo, args.q, 7, 1, time.perf_counter())
     stats = enviar_imagen(canal.tx, meta, datos, ConfigEnlace(), semilla=args.semilla)
-    hilo.join()
+    hilo.join()  # espera a que el receptor termine
     res = resultado["res"]
+    # Descomprime y calcula las métricas igual que el receptor real
     imagen, t_desc = decodificar(res)
     datos_rx = metricas(res, imagen, t_desc, cargar_referencias(args.imagen.parent))
     tx = {k: v for k, v in stats.__dict__.items() if not k.startswith("_")}
